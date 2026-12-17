@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ルビふりサポーター | PDFレイアウト保持・ふりがな付与ツール</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- PDF.js (CDN) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <!-- Google Fonts: BIZ UDPGothic (UDフォント) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        /* UDフォントを基本に設定 */
+        body {
+            font-family: 'BIZ UDPGothic', 'Hiragino Kaku Gothic ProN', 'Yu Gothic', sans-serif;
+            background-color: #f1f5f9;
+            color: #1e293b;
+        }
+
+        /* プレビュー用紙の影とスタイル */
+        .page-container {
+            position: relative;
+            background-color: white;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+            margin: 0 auto 2rem auto;
+            overflow: hidden;
+            border-radius: 4px;
+            user-select: none;
+        }
+
+        /* オーバーレイされるルビ要素 */
+        .ruby-item {
+            position: absolute;
+            font-family: 'BIZ UDPGothic', 'Hiragino Kaku Gothic ProN', 'Yu Gothic', sans-serif;
+            font-weight: 700;
+            color: #0f172a;
+            background-color: rgba(255, 255, 255, 0.85);
+            padding: 0 2px;
+            border-radius: 2px;
+            line-height: 1;
+            white-space: nowrap;
+            cursor: pointer;
+            transform: translate(-50%, -100%);
+            transition: background-color 0.15s, color 0.15s, box-shadow 0.15s;
+            z-index: 10;
+            border: 1px solid transparent;
+        }
+
+        .ruby-item:hover {
+            background-color: #e0f2fe;
+            color: #0369a1;
+            border-color: #7dd3fc;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            z-index: 20;
+        }
+
+        .ruby-item.edited {
+            color: #0369a1;
+            background-color: rgba(224, 242, 254, 0.9);
+            border-bottom: 2px solid #0284c7;
+        }
+
+        .ruby-item.dragging {
+            opacity: 0.8;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+            cursor: grabbing;
+            z-index: 50;
+        }
+
+        /* カスタムレンジスライダー */
+        input[type="range"] {
+            accent-color: #0284c7;
+        }
+
+        /* 印刷用スタイル (@media print) */
+        @media print {
+            @page {
+                size: A4 portrait;
+                margin: 0;
+            }
+            body {
+                background-color: white !important;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+            #main-workspace {
+                display: block !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                overflow: visible !important;
+                height: auto !important;
+            }
+            .page-container {
+                box-shadow: none !important;
+                margin: 0 !important;
+                border-radius: 0 !important;
+                page-break-after: always;
+                break-after: page;
+                width: 100% !important;
+                height: auto !important;
+            }
+            .ruby-item {
+                background-color: transparent !important;
+                border: none !important;
+                color: #000000 !important;
+            }
+            .ruby-item.edited {
+                background-color: transparent !important;
+                border-bottom: none !important;
+                color: #000000 !important;
+            }
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden">
+
+    <!-- ヘッダー (印刷時非表示) -->
+    <header class="no-print bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between shadow-sm z-30">
+        <div class="flex items-center gap-3">
+            <div class="bg-sky-600 text-white p-2 rounded-lg shadow-sm">
+                <i data-lucide="languages" class="w-5 h-5"></i>
+            </div>
+            <div>
+                <h1 class="text-lg font-bold text-slate-800 tracking-tight flex items-center gap-2">
+                    ルビふりサポーター
+                    <span class="text-xs font-normal bg-sky-100 text-sky-700 px-2 py-0.5 rounded-full">試作品</span>
+                </h1>
+                <p class="text-xs text-slate-500 hidden sm:block">元のPDFレイアウトを一切崩さずに、学年別のふりがなを重ねて印刷できます</p>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-2 sm:gap-3">
+            <button id="btn-load-sample-top" class="flex items-center gap-1.5 text-sm font-medium text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 px-3 py-2 rounded-lg transition-colors">
+                <i data-lucide="file-text" class="w-4 h-4"></i>
+                <span class="hidden md:inline">サンプルテスト用紙</span>
+                <span class="md:hidden">サンプル</span>
+            </button>
+            <button id="btn-print" disabled class="flex items-center gap-1.5 text-sm font-bold text-white bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 disabled:cursor-not-allowed px-4 py-2 rounded-lg shadow-sm transition-colors">
+                <i data-lucide="printer" class="w-4 h-4"></i>
+                <span>印刷 / PDF保存</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- メインコンテンツ -->
+    <div class="flex-1 flex flex-col lg:flex-row overflow-hidden">
+
+        <!-- 左サイドバー：操作パネル (印刷時非表示) -->
+        <aside class="no-print w-full lg:w-80 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col overflow-y-auto z-20 shrink-0">
+            <div class="p-4 sm:p-5 space-y-6">
+
+                <!-- 1. PDFアップロード -->
+                <section>
+                    <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+                        <span class="w-5 h-5 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center text-[11px]">1</span>
+                        PDFを読み込む
+                    </h2>
+                    <label id="drop-zone" class="flex flex-col items-center justify-center w-full h-24 border-2 border-dashed border-sky-300 rounded-xl bg-sky-50/50 hover:bg-sky-50 cursor-pointer transition-colors p-3 text-center">
+                        <i data-lucide="upload-cloud" class="w-6 h-6 text-sky-500 mb-1"></i>
+                        <span class="text-xs font-bold text-sky-800">クリックまたはドロップしてPDFを選択</span>
+                        <span class="text-[11px] text-slate-500 mt-0.5">Word・Canva等から出力したPDF</span>
+                        <input id="pdf-upload" type="file" accept="application/pdf" class="hidden" />
+                    </label>
+                </section>
+
+                <!-- 2. 学年別フィルター -->
+                <section>
+                    <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+                        <span class="w-5 h-5 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center text-[11px]">2</span>
+                        対象学年を指定（ルビをふる範囲）
+                    </h2>
+                    <div class="space-y-2">
+                        <select id="grade-select" class="w-full bg-slate-50 border border-slate-300 text-slate-800 text-sm rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 block p-2.5 font-medium">
+                            <option value="1">1年生以上（すべての漢字）</option>
+                            <option value="2">2年生以上で習う漢字</option>
+                            <option value="3" selected>3年生以上で習う漢字</option>
+                            <option value="4">4年生以上で習う漢字</option>
+                            <option value="5">5年生以上で習う漢字</option>
+                            <option value="6">6年生以上で習う漢字</option>
+                            <option value="7">中学生以上で習う漢字</option>
+                        </select>
+                        <p id="ruby-count-info" class="text-xs text-slate-500 flex items-center justify-between px-1">
+                            <span>表示中のルビ:</span>
+                            <span class="font-bold text-sky-700"><span id="visible-count">0</span> / <span id="total-count">0</span> 件</span>
+                        </p>
+                    </div>
+                </section>
+
+                <!-- 3. フォントサイズと位置調整 -->
+                <section>
+                    <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+                        <span class="w-5 h-5 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center text-[11px]">3</span>
+                        サイズ・位置の調整
+                    </h2>
+                    <div class="space-y-4 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                        <!-- フォントサイズ 5pt〜9pt -->
+                        <div>
+                            <div class="flex justify-between items-center mb-1.5">
+                                <label for="font-size-slider" class="text-xs font-bold text-slate-700">ルビのフォントサイズ</label>
+                                <span class="text-sm font-bold text-sky-700 bg-white px-2 py-0.5 rounded border border-slate-200"><span id="font-size-val">7.0</span> pt</span>
+                            </div>
+                            <input id="font-size-slider" type="range" min="5" max="9" step="0.5" value="7" class="w-full h-2 bg-slate-200 rounded-lg cursor-pointer">
+                            <div class="flex justify-between text-[10px] text-slate-400 mt-1">
+                                <span>5pt (小)</span>
+                                <span>7pt</span>
+                                <span>9pt (大)</span>
+                            </div>
+                        </div>
+
+                        <!-- 縦位置の全体オフセット -->
+                        <div>
+                            <div class="flex justify-between items-center mb-1.5">
+                                <label for="offset-y-slider" class="text-xs font-bold text-slate-700">全体の高さ微調整</label>
+                                <span class="text-xs font-bold text-slate-600"><span id="offset-y-val">0</span> px</span>
+                            </div>
+                            <input id="offset-y-slider" type="range" min="-20" max="20" step="1" value="0" class="w-full h-2 bg-slate-200 rounded-lg cursor-pointer">
+                        </div>
+
+                        <!-- ルビの表示ON/OFF -->
+                        <div class="pt-2 border-t border-slate-200 flex items-center justify-between">
+                            <span class="text-xs font-bold text-slate-700">ルビを一時的に隠す（比較用）</span>
+                            <label class="relative inline-flex items-center cursor-pointer">
+                                <input id="toggle-visibility" type="checkbox" checked class="sr-only peer">
+                                <div class="w-9 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-sky-600"></div>
+                            </label>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 4. 操作ガイド -->
+                <section class="bg-sky-50/70 rounded-xl p-3.5 border border-sky-100">
+                    <h2 class="text-xs font-bold text-sky-800 mb-2 flex items-center gap-1.5">
+                        <i data-lucide="info" class="w-4 h-4"></i>
+                        操作ガイド・修正のコツ
+                    </h2>
+                    <ul class="text-xs text-slate-600 space-y-1.5 leading-relaxed">
+                        <li>・<strong class="text-slate-800">クリックで修正：</strong>誤った読み方は、そのルビをクリックして自由に書き換え・削除できます。</li>
+                        <li>・<strong class="text-slate-800">ドラッグで移動：</strong>少しズレたルビは、そのままドラッグして位置を微調整できます。</li>
+                        <li>・<strong class="text-slate-800">画像PDFの注意：</strong>紙をスキャンした画像PDFには文字情報がないため、Word等から直接出力したPDFをご使用ください。</li>
+                    </ul>
+                </section>
+
+            </div>
+        </aside>
+
+        <!-- 右エリア：プレビューワークスペース -->
+        <main id="main-workspace" class="flex-1 overflow-auto p-4 sm:p-8 flex flex-col items-center">
+
+            <!-- 初期状態（ウェルカムメッセージ） -->
+            <div id="empty-state" class="my-auto max-w-md w-full bg-white rounded-2xl shadow-sm border border-slate-200 p-8 text-center">
+                <div class="w-16 h-16 bg-sky-50 text-sky-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                    <i data-lucide="file-up" class="w-8 h-8"></i>
+                </div>
+                <h2 class="text-lg font-bold text-slate-800 mb-2">PDFを読み込んで始めましょう</h2>
+                <p class="text-sm text-slate-500 mb-6 leading-relaxed">
+                    左のパネルからPDFをアップロードするか、下のボタンでサンプルのテスト用紙を読み込んで動作をお試しいただけます。
+                </p>
+                <button id="btn-load-sample-center" class="w-full py-3 px-4 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2">
+                    <i data-lucide="sparkles" class="w-4 h-4"></i>
+                    サンプルテスト用紙を読み込む
+                </button>
+            </div>
+
+            <!-- 警告メッセージ（画像PDFなど） -->
+            <div id="alert-box" class="hidden no-print max-w-2xl w-full mb-4 bg-amber-50 border border-amber-200 text-amber-800 px-4 py-3 rounded-xl text-sm flex items-start gap-3">
+                <i data-lucide="alert-triangle" class="w-5 h-5 text-amber-500 shrink-0 mt-0.5"></i>
+                <div id="alert-message"></div>
+            </div>
+
+            <!-- ページ描画コンテナ -->
+            <div id="pages-wrapper" class="w-full flex flex-col items-center"></div>
+
+        </main>
+    </div>
+
+    <!-- ルビ編集用ポップオーバー -->
+    <div id="edit-popover" class="hidden no-print fixed z-50 bg-white rounded-xl shadow-xl border border-slate-200 p-3 w-64">
+        <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold text-slate-500">読み方を修正</span>
+            <span id="edit-target-kanji" class="text-sm font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded"></span>
+        </div>
+        <input id="edit-ruby-input" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-sky-500 mb-3" placeholder="ふりがなを入力">
+        <div class="flex items-center justify-between gap-2">
+            <button id="btn-delete-ruby" class="text-xs font-medium text-rose-600 hover:bg-rose-50 px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>削除
+            </button>
+            <div class="flex gap-1.5">
+                <button id="btn-cancel-edit" class="text-xs font-medium text-slate-600 hover:bg-slate-100 px-2.5 py-1.5 rounded-lg transition-colors">キャンセル</button>
+                <button id="btn-save-edit" class="text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 px-3 py-1.5 rounded-lg transition-colors">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Lucideアイコン初期化
+        lucide.createIcons();
+
+        // PDF.js ワーカー設定
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        // --- 状態管理 ---
+        let state = {
+            rubies: [],          // { id, pageNum, text, reading, grade, x, y, offsetX, offsetY, edited, deleted }
+            fontSize: 7.0,       // pt
+            targetGrade: 3,      // 1〜7 (これ以上の漢字にルビをふる)
+            globalOffsetY: 0,    // px
+            showRubies: true,
+            editingId: null,
+            dragging: null       // { id, startX, startY, origOffsetX, origOffsetY }
+        };
+
+        // --- 簡易・配当漢字辞書 (試作品用：サンプル文およびよく使う学校プリント用語) ---
+        // 学年: 1=小1, 2=小2, 3=小3, 4=小4, 5=小5, 6=小6, 7=中学生以上
+        const KANJI_DICT = {
+            // 小1 (1)
+            '一': { r: 'いち', g: 1 }, '二': { r: 'に', g: 1 }, '三': { r: 'さん', g: 1 }, '四': { r: 'よん', g: 1 },
+            '五': { r: 'ご', g: 1 }, '六': { r: 'ろく', g: 1 }, '七': { r: 'なな', g: 1 }, '八': { r: 'はち', g: 1 },
+            '九': { r: 'きゅう', g: 1 }, '十': { r: 'じゅう', g: 1 }, '百': { r: 'ひゃく', g: 1 }, '千': { r: 'せん', g: 1 },
+            '年': { r: 'ねん', g: 1 }, '組': { r: 'くみ', g: 2 }, '名': { r: 'な', g: 1 }, '前': { r: 'まえ', g: 2 },
+            '学': { r: 'がく', g: 1 }, '校': { r: 'こう', g: 1 }, '生': { r: 'せい', g: 1 }, '先': { r: 'せん', g: 1 },
+            '日': { r: 'にち', g: 1 }, '月': { r: 'がつ', g: 1 }, '火': { r: 'か', g: 1 }, '水': { r: 'すい', g: 1 },
+            '本': { r: 'ほん', g: 1 }, '文': { r: 'ぶん', g: 1 }, '字': { r: 'じ', g: 1 }, '人': { r: 'にん', g: 1 },
+            '子': { r: 'こ', g: 1 }, '大': { r: 'だい', g: 1 }, '小': { r: 'しょう', g: 1 }, '中': { r: 'ちゅう', g: 1 },
+            '円': { r: 'えん', g: 1 }, '上': { r: 'うえ', g: 1 }, '下': { r: 'した', g: 1 }, '右': { r: 'みぎ', g: 1 },
+            '左': { r: 'ひだり', g: 1 }, '出': { r: 'で', g: 1 }, '入': { r: 'い', g: 1 }, '見': { r: 'み', g: 1 },
+            '正': { r: 'ただ', g: 1 }, '気': { r: 'き', g: 1 }, '雨': { r: 'あめ', g: 1 }, '花': { r: 'はな', g: 1 },
+            '森': { r: 'もり', g: 1 }, '林': { r: 'はやし', g: 1 }, '空': { r: 'そら', g: 1 }, '手': { r: 'て', g: 1 },
+
+            // 小2 (2)
+            '算': { r: 'さん', g: 2 }, '数': { r: 'すう', g: 2 }, '国': { r: 'こく', g: 2 }, '語': { r: 'ご', g: 2 },
+            '時': { r: 'じ', g: 2 }, '間': { r: 'かん', g: 2 }, '分': { r: 'ふん', g: 2 }, '買': { r: 'か', g: 2 },
+            '行': { r: 'い', g: 2 }, '来': { r: 'き', g: 2 }, '書': { r: 'か', g: 2 }, '読': { r: 'よ', g: 2 },
+            '言': { r: 'い', g: 2 }, '話': { r: 'はな', g: 2 }, '聞': { r: 'き', g: 2 }, '食': { r: 'た', g: 2 },
+            '図': { r: 'ず', g: 2 }, '形': { r: 'けい', g: 2 }, '長': { r: 'なが', g: 2 }, '高': { r: 'たか', g: 2 },
+            '多': { r: 'おお', g: 2 }, '少': { r: 'すく', g: 2 }, '近': { r: 'ちか', g: 2 }, '遠': { r: 'とお', g: 2 },
+            '朝': { r: 'あさ', g: 2 }, '昼': { r: 'ひる', g: 2 }, '夜': { r: 'よる', g: 2 }, '午': { r: 'ご', g: 2 },
+            '後': { r: 'ご', g: 2 }, '毎': { r: 'まい', g: 2 }, '回': { r: 'かい', g: 2 }, '答': { r: 'こた', g: 2 },
+            '合': { r: 'あ', g: 2 }, '計': { r: 'けい', g: 2 }, '絵': { r: 'え', g: 2 }, '線': { r: 'せん', g: 2 },
+            '点': { r: 'てん', g: 2 }, '角': { r: 'かど', g: 2 }, '丸': { r: 'まる', g: 2 }, '直': { r: 'なお', g: 2 },
+
+            // 小3 (3)
+            '問': { r: 'もん', g: 3 }, '題': { r: 'だい', g: 3 }, '配': { r: 'くば', g: 3 }, '式': { r: 'しき', g: 3 },
+            '使': { r: 'つか', g: 3 }, '持': { r: 'も', g: 3 }, '集': { r: 'あつ', g: 3 }, '運': { r: 'はこ', g: 3 },
+            '動': { r: 'どう', g: 3 }, '物': { r: 'ぶつ', g: 3 }, '植': { r: 'しょく', g: 3 }, '速': { r: 'はや', g: 3 },
+            '進': { r: 'すす', g: 3 }, '帰': { r: 'かえ', g: 3 }, '発': { r: 'はっ', g: 3 }, '表': { r: 'ひょう', g: 3 },
+            '調': { r: 'しら', g: 3 }, '理': { r: 'り', g: 3 }, '由': { r: 'ゆう', g: 3 }, '感': { r: 'かん', g: 3 },
+            '想': { r: 'そう', g: 3 }, '意': { r: 'い', g: 3 }, '味': { r: 'み', g: 3 }, '章': { r: 'しょう', g: 3 },
+            '漢': { r: 'かん', g: 3 }, '重': { r: 'おも', g: 3 }, '全': { r: 'ぜん', g: 3 }, '部': { r: 'ぶ', g: 3 },
+            '次': { r: 'つぎ', g: 3 }, '選': { r: 'えら', g: 4 }, '定': { r: 'てい', g: 3 }, '倍': { r: 'ばい', g: 3 },
+
+            // 小4 (4)
+            '求': { r: 'もと', g: 4 }, '結': { r: 'けっ', g: 4 }, '果': { r: 'か', g: 4 }, '説': { r: 'せつ', g: 4 },
+            '明': { r: 'めい', g: 2 }, '以': { r: 'い', g: 4 }, '関': { r: 'かん', g: 4 }, '係': { r: 'けい', g: 3 },
+            '変': { r: 'へん', g: 4 }, '化': { r: 'か', g: 3 }, '要': { r: 'よう', g: 4 }, '法': { r: 'ほう', g: 4 },
+            '例': { r: 'れい', g: 4 }, '順': { r: 'じゅん', g: 4 }, '番': { r: 'ばん', g: 2 }, '最': { r: 'さい', g: 4 },
+            '初': { r: 'はじ', g: 4 }, '終': { r: 'お', g: 3 }, '必': { r: 'かなら', g: 4 }, '残': { r: 'のこ', g: 4 },
+            '量': { r: 'りょう', g: 4 }, '差': { r: 'さ', g: 4 }, '約': { r: 'やく', g: 4 }, '折': { r: 'お', g: 4 },
+
+            // 小5 (5)
+            '確': { r: 'かく', g: 5 }, '認': { r: 'にん', g: 6 }, '提': { r: 'てい', g: 5 }, '出': { r: 'しゅつ', g: 1 },
+            '解': { r: 'かい', g: 5 }, '決': { r: 'けっ', g: 3 }, '性': { r: 'せい', g: 5 }, '格': { r: 'かく', g: 5 },
+            '状': { r: 'じょう', g: 5 }, '況': { r: 'きょう', g: 7 }, '条': { r: 'じょう', g: 5 }, '件': { r: 'けん', g: 5 },
+            '比': { r: 'ひ', g: 5 }, '較': { r: 'かく', g: 7 }, '準': { r: 'じゅん', g: 5 }, '備': { r: 'び', g: 5 },
+            '過': { r: 'か', g: 5 }, '程': { r: 'てい', g: 5 }, '義': { r: 'ぎ', g: 5 }, '務': { r: 'む', g: 5 },
+            '率': { r: 'りつ', g: 5 }, '割': { r: 'わり', g: 6 }, '増': { r: 'ぞう', g: 5 }, '減': { r: 'げん', g: 5 },
+
+            // 小6 (6)
+            '視': { r: 'し', g: 6 }, '点': { r: 'てん', g: 2 }, '創': { r: 'そう', g: 6 }, '造': { r: 'ぞう', g: 5 },
+            '拡': { r: 'かく', g: 6 }, '張': { r: 'ちょう', g: 5 }, '難': { r: 'なん', g: 6 }, '易': { r: 'い', g: 5 },
+            '補': { r: 'ほ', g: 6 }, '正': { r: 'せい', g: 1 }, '訳': { r: 'やく', g: 6 }, '論': { r: 'ろん', g: 6 },
+            '証': { r: 'しょう', g: 5 }, '拠': { r: 'きょ', g: 7 }, '推': { r: 'すい', g: 6 }, '測': { r: 'そく', g: 5 },
+
+            // 中学以上 (7)
+            '摘': { r: 'てき', g: 7 }, '網': { r: 'もう', g: 7 }, '羅': { r: 'ら', g: 7 }, '該': { r: 'がい', g: 7 },
+            '範': { r: 'はん', g: 7 }, '囲': { r: 'い', g: 4 }, '既': { r: 'き', g: 7 }, '読': { r: 'どく', g: 2 }
+        };
+
+        // 漢字判定ヘルパー
+        function isKanji(ch) {
+            return /[\u4e00-\u9faf\u3005-\u3007]/.test(ch);
+        }
+
+        // --- UI要素の参照 ---
+        const pdfUpload = document.getElementById('pdf-upload');
+        const dropZone = document.getElementById('drop-zone');
+        const pagesWrapper = document.getElementById('pages-wrapper');
+        const emptyState = document.getElementById('empty-state');
+        const alertBox = document.getElementById('alert-box');
+        const alertMessage = document.getElementById('alert-message');
+        const btnPrint = document.getElementById('btn-print');
+        const gradeSelect = document.getElementById('grade-select');
+        const fontSizeSlider = document.getElementById('font-size-slider');
+        const fontSizeVal = document.getElementById('font-size-val');
+        const offsetYSlider = document.getElementById('offset-y-slider');
+        const offsetYVal = document.getElementById('offset-y-val');
+        const toggleVisibility = document.getElementById('toggle-visibility');
+        const visibleCountEl = document.getElementById('visible-count');
+        const totalCountEl = document.getElementById('total-count');
+
+        // 編集ポップオーバー
+        const editPopover = document.getElementById('edit-popover');
+        const editTargetKanji = document.getElementById('edit-target-kanji');
+        const editRubyInput = document.getElementById('edit-ruby-input');
+        const btnSaveEdit = document.getElementById('btn-save-edit');
+        const btnCancelEdit = document.getElementById('btn-cancel-edit');
+        const btnDeleteRuby = document.getElementById('btn-delete-ruby');
+
+        // --- イベントリスナー設定 ---
+
+        // サンプル読み込みボタン
+        document.getElementById('btn-load-sample-top').addEventListener('click', loadSampleTest);
+        document.getElementById('btn-load-sample-center').addEventListener('click', loadSampleTest);
+
+        // 印刷・PDF保存ボタン
+        btnPrint.addEventListener('click', () => {
+            closeEditPopover();
+            window.print();
+        });
+
+        // 学年フィルター変更
+        gradeSelect.addEventListener('change', (e) => {
+            state.targetGrade = parseInt(e.target.value, 10);
+            renderRubies();
+        });
+
+        // フォントサイズ変更 (5pt〜9pt)
+        fontSizeSlider.addEventListener('input', (e) => {
+            state.fontSize = parseFloat(e.target.value);
+            fontSizeVal.textContent = state.fontSize.toFixed(1);
+            renderRubies();
+        });
+
+        // 全体の縦オフセット変更
+        offsetYSlider.addEventListener('input', (e) => {
+            state.globalOffsetY = parseInt(e.target.value, 10);
+            offsetYVal.textContent = state.globalOffsetY > 0 ? `+${state.globalOffsetY}` : state.globalOffsetY;
+            renderRubies();
+        });
+
+        // 表示ON/OFF
+        toggleVisibility.addEventListener('change', (e) => {
+            state.showRubies = e.target.checked;
+            renderRubies();
+        });
+
+        // PDFアップロード
+        pdfUpload.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file && file.type === 'application/pdf') {
+                handlePDFFile(file);
+            }
+        });
+
+        // ドラッグ＆ドロップ
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('bg-sky-100', 'border-sky-500');
+        });
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('bg-sky-100', 'border-sky-500');
+        });
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('bg-sky-100', 'border-sky-500');
+            const file = e.dataTransfer.files[0];
+            if (file && file.type === 'application/pdf') {
+                handlePDFFile(file);
+            }
+        });
+
+        // ポップオーバーの操作
+        btnSaveEdit.addEventListener('click', saveRubyEdit);
+        btnCancelEdit.addEventListener('click', closeEditPopover);
+        btnDeleteRuby.addEventListener('click', deleteRuby);
+        editRubyInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') saveRubyEdit();
+            if (e.key === 'Escape') closeEditPopover();
+        });
+
+        // ポップオーバー外クリックで閉じる
+        document.addEventListener('mousedown', (e) => {
+            if (!editPopover.classList.contains('hidden') && !editPopover.contains(e.target) && !e.target.classList.contains('ruby-item')) {
+                closeEditPopover();
+            }
+        });
+
+        // ドラッグでルビを微調整するグローバルイベント
+        document.addEventListener('mousemove', (e) => {
+            if (!state.dragging) return;
+            const dx = e.clientX - state.dragging.startX;
+            const dy = e.clientY - state.dragging.startY;
+            const item = state.rubies.find(r => r.id === state.dragging.id);
+            if (item) {
+                item.offsetX = state.dragging.origOffsetX + dx;
+                item.offsetY = state.dragging.origOffsetY + dy;
+                const el = document.querySelector(`.ruby-item[data-id="${item.id}"]`);
+                if (el) {
+                    el.style.left = `${item.x + item.offsetX}px`;
+                    el.style.top = `${item.y + item.offsetY + state.globalOffsetY}px`;
+                }
+            }
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (state.dragging) {
+                const el = document.querySelector(`.ruby-item[data-id="${state.dragging.id}"]`);
+                if (el) el.classList.remove('dragging');
+                state.dragging = null;
+            }
+        });
+
+        // --- メッセージ表示ヘルパー ---
+        function showAlert(htmlText) {
+            alertMessage.innerHTML = htmlText;
+            alertBox.classList.remove('hidden');
+        }
+        function hideAlert() {
+            alertBox.classList.add('hidden');
+        }
+
+        // --- 1. サンプルテスト用紙の生成と描画 ---
+        function loadSampleTest() {
+            hideAlert();
+            emptyState.classList.add('hidden');
+            pagesWrapper.innerHTML = '';
+            state.rubies = [];
+            btnPrint.disabled = false;
+
+            // A4比率 (794 x 1123 px 相当を画面に合わせて 700 x 990 で描画)
+            const width = 700;
+            const height = 990;
+
+            const pageContainer = document.createElement('div');
+            pageContainer.className = 'page-container';
+            pageContainer.id = 'page-1';
+            pageContainer.style.width = `${width}px`;
+            pageContainer.style.height = `${height}px`;
+
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            canvas.style.width = '100%';
+            canvas.style.height = '100%';
+            pageContainer.appendChild(canvas);
+            pagesWrapper.appendChild(pageContainer);
+
+            const ctx = canvas.getContext('2d');
+            // 背景（白）
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, width, height);
+
+            // テスト用紙の枠線・装飾（レイアウト保持のシミュレーション）
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(40, 40, width - 80, height - 80);
+
+            // タイトル帯
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(42, 42, width - 84, 70);
+            ctx.beginPath();
+            ctx.moveTo(40, 112);
+            ctx.lineTo(width - 40, 112);
+            ctx.stroke();
+
+            ctx.fillStyle = '#0f172a';
+            ctx.font = 'bold 24px "BIZ UDPGothic", sans-serif';
+            ctx.fillText('算数・国語 まとめ確認テスト', 70, 88);
+
+            // 名前欄
+            ctx.font = '16px "BIZ UDPGothic", sans-serif';
+            ctx.fillText('3年（　）組　名前（　　　　　　　　）', 390, 88);
+
+            // 大問1（算数）
+            drawSampleText(ctx, 1, '1', 70, 175, '次の問題を読み、式と答えを求めましょう。', 18, true);
+
+            // 問題枠
+            ctx.strokeStyle = '#cbd5e1';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(70, 210, width - 140, 150);
+
+            drawSampleText(ctx, 1, '1', 90, 255, 'みかんを一人に 4こ ずつ配ります。', 17, false);
+            drawSampleText(ctx, 1, '1', 90, 295, '全部で 32こ ありました。何人に配ることができますか。', 17, false);
+            drawSampleText(ctx, 1, '1', 90, 335, 'また、残りの数はいくつか、理由も説明しましょう。', 17, false);
+
+            // 解答欄
+            ctx.fillStyle = '#f1f5f9';
+            ctx.fillRect(70, 385, 80, 40);
+            ctx.strokeStyle = '#64748b';
+            ctx.strokeRect(70, 385, width - 140, 40);
+            ctx.fillStyle = '#0f172a';
+            ctx.font = 'bold 16px "BIZ UDPGothic", sans-serif';
+            ctx.fillText('式', 102, 411);
+
+            ctx.fillStyle = '#f1f5f9';
+            ctx.fillRect(70, 440, 80, 40);
+            ctx.strokeRect(70, 440, width - 140, 40);
+            ctx.fillStyle = '#0f172a';
+            ctx.fillText('答え', 94, 466);
+
+            // 大問2（国語）
+            drawSampleText(ctx, 1, '1', 70, 560, '2 次の文章を読み、正しい意味を選びましょう。', 18, true);
+
+            ctx.fillStyle = '#fffbeb';
+            ctx.fillRect(70, 595, width - 140, 130);
+            ctx.strokeStyle = '#fcd34d';
+            ctx.strokeRect(70, 595, width - 140, 130);
+
+            drawSampleText(ctx, 1, '1', 90, 640, '昨日の朝、学校の近くで珍しい植物を見つけました。', 17, false);
+            drawSampleText(ctx, 1, '1', 90, 680, '図書室で調べて、みんなに結果を発表しました。', 17, false);
+
+            // 注意書き（中学以上の漢字を含むテスト用）
+            drawSampleText(ctx, 1, '1', 70, 810, '※ 該当する箇所を確認し、提出してください。', 15, false);
+
+            // サンプル用：各ルビの位置を登録
+            const sampleRubies = [
+                { text: '問題', r: 'もんだい', g: 3, x: 124, y: 158 },
+                { text: '読', r: 'よ', g: 2, x: 170, y: 158 },
+                { text: '式', r: 'しき', g: 3, x: 205, y: 158 },
+                { text: '答', r: 'こた', g: 2, x: 243, y: 158 },
+                { text: '求', r: 'もと', g: 4, x: 280, y: 158 },
+
+                { text: '配', r: 'くば', g: 3, x: 277, y: 238 },
+                { text: '全', r: 'ぜん', g: 3, x: 98, y: 278 },
+                { text: '部', r: 'ぶ', g: 3, x: 115, y: 278 },
+                { text: '配', r: 'くば', g: 3, x: 325, y: 278 },
+                { text: '残', r: 'のこ', g: 4, x: 150, y: 318 },
+                { text: '理', r: 'り', g: 3, x: 294, y: 318 },
+                { text: '由', r: 'ゆう', g: 3, x: 311, y: 318 },
+                { text: '説', r: 'せつ', g: 4, x: 348, y: 318 },
+                { text: '明', r: 'めい', g: 2, x: 365, y: 318 },
+
+                { text: '文', r: 'ぶん', g: 1, x: 147, y: 543 },
+                { text: '章', r: 'しょう', g: 3, x: 165, y: 543 },
+                { text: '正', r: 'ただ', g: 1, x: 241, y: 543 },
+                { text: '意', r: 'い', g: 3, x: 295, y: 543 },
+                { text: '味', r: 'み', g: 3, x: 313, y: 543 },
+                { text: '選', r: 'えら', g: 4, x: 348, y: 543 },
+
+                { text: '昨', r: 'きのう', g: 4, x: 98, y: 623 },
+                { text: '日', r: 'じつ', g: 1, x: 116, y: 623 },
+                { text: '近', r: 'ちか', g: 2, x: 224, y: 623 },
+                { text: '珍', r: 'めずら', g: 7, x: 275, y: 623 },
+                { text: '植', r: 'しょく', g: 3, x: 326, y: 623 },
+                { text: '物', r: 'ぶつ', g: 3, x: 343, y: 623 },
+
+                { text: '図', r: 'と', g: 2, x: 98, y: 663 },
+                { text: '書', r: 'しょ', g: 2, x: 115, y: 663 },
+                { text: '室', r: 'しつ', g: 2, x: 132, y: 663 },
+                { text: '調', r: 'しら', g: 3, x: 167, y: 663 },
+                { text: '結', r: 'けっ', g: 4, x: 288, y: 663 },
+                { text: '果', r: 'か', g: 4, x: 306, y: 663 },
+                { text: '発', r: 'はっ', g: 3, x: 341, y: 663 },
+                { text: '表', r: 'ぴょう', g: 3, x: 358, y: 663 },
+
+                { text: '該', r: 'がい', g: 7, x: 100, y: 794 },
+                { text: '当', r: 'とう', g: 2, x: 115, y: 794 },
+                { text: '箇', r: 'か', g: 7, x: 158, y: 794 },
+                { text: '所', r: 'しょ', g: 3, x: 173, y: 794 },
+                { text: '確', r: 'かく', g: 5, x: 204, y: 794 },
+                { text: '認', r: 'にん', g: 6, x: 219, y: 794 },
+                { text: '提', r: 'てい', g: 5, x: 258, y: 794 },
+                { text: '出', r: 'しゅつ', g: 1, x: 273, y: 794 }
+            ];
+
+            sampleRubies.forEach((sr, idx) => {
+                state.rubies.push({
+                    id: `sample-${idx}`,
+                    pageNum: 1,
+                    text: sr.text,
+                    reading: sr.r,
+                    grade: sr.g,
+                    x: sr.x,
+                    y: sr.y,
+                    offsetX: 0,
+                    offsetY: 0,
+                    edited: false,
+                    deleted: false
+                });
+            });
+
+            renderRubies();
+        }
+
+        function drawSampleText(ctx, pageNum, dummy, x, y, text, size, isBold) {
+            ctx.fillStyle = '#0f172a';
+            ctx.font = `${isBold ? 'bold ' : ''}${size}px "BIZ UDPGothic", sans-serif`;
+            ctx.fillText(text, x, y);
+        }
+
+        // --- 2. 実際のPDFファイルの読み込みと解析 ---
+        async function handlePDFFile(file) {
+            hideAlert();
+            emptyState.classList.add('hidden');
+            pagesWrapper.innerHTML = '<div class="text-slate-500 text-sm py-10">PDFを読み込み中です...</div>';
+            state.rubies = [];
+
+            try {
+                const arrayBuffer = await file.arrayBuffer();
+                const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                pagesWrapper.innerHTML = '';
+                let totalTextItems = 0;
+
+                for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+                    const page = await pdf.getPage(pageNum);
+                    // 画面幅に見やすいスケール (最大750px程度)
+                    const unscaledViewport = page.getViewport({ scale: 1.0 });
+                    const targetWidth = Math.min(window.innerWidth - 60, 740);
+                    const scale = targetWidth / unscaledViewport.width;
+                    const viewport = page.getViewport({ scale });
+
+                    const pageContainer = document.createElement('div');
+                    pageContainer.className = 'page-container';
+                    pageContainer.id = `page-${pageNum}`;
+                    pageContainer.style.width = `${viewport.width}px`;
+                    pageContainer.style.height = `${viewport.height}px`;
+
+                    const canvas = document.createElement('canvas');
+                    canvas.width = viewport.width;
+                    canvas.height = viewport.height;
+                    canvas.style.width = '100%';
+                    canvas.style.height = '100%';
+                    pageContainer.appendChild(canvas);
+                    pagesWrapper.appendChild(pageContainer);
+
+                    // PDFをCanvasに描画（レイアウト完全保持）
+                    const ctx = canvas.getContext('2d');
+                    await page.render({ canvasContext: ctx, viewport }).promise;
+
+                    // テキスト座標の抽出
+                    const textContent = await page.getTextContent();
+                    totalTextItems += textContent.items.length;
+
+                    textContent.items.forEach((item, itemIdx) => {
+                        const str = item.str;
+                        if (!str || str.trim() === '') return;
+
+                        // PDF座標からCanvas座標へ変換
+                        const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+                        const startX = tx[4];
+                        const startY = tx[5];
+                        const fontSizePx = Math.hypot(tx[2], tx[3]);
+                        const totalWidth = item.width * scale;
+                        const charWidth = totalWidth / Math.max(str.length, 1);
+
+                        // 1文字ずつ漢字チェック
+                        for (let i = 0; i < str.length; i++) {
+                            const ch = str[i];
+                            if (isKanji(ch)) {
+                                const dictEntry = KANJI_DICT[ch];
+                                // 辞書にあるものは読みと学年をセット、ないものは試作品として未登録表示
+                                const reading = dictEntry ? dictEntry.r : '？';
+                                const grade = dictEntry ? dictEntry.g : 4;
+                                const charCenterX = startX + (charWidth * i) + (charWidth / 2);
+                                const rubyY = startY - fontSizePx - 1;
+
+                                state.rubies.push({
+                                    id: `p${pageNum}-i${itemIdx}-c${i}`,
+                                    pageNum,
+                                    text: ch,
+                                    reading,
+                                    grade,
+                                    x: charCenterX,
+                                    y: rubyY,
+                                    offsetX: 0,
+                                    offsetY: 0,
+                                    edited: false,
+                                    deleted: false
+                                });
+                            }
+                        }
+                    });
+                }
+
+                btnPrint.disabled = false;
+
+                if (totalTextItems === 0) {
+                    showAlert('<strong>文字情報が見つかりませんでした。</strong><br>このPDFはスキャンされた画像データである可能性があります。Word・Googleドキュメント・Canvaなどから直接PDF出力したファイルをご使用ください。');
+                } else if (state.rubies.length > 0) {
+                    showAlert('PDFを読み込みました。<strong>「？」になっている漢字や誤読がある場合は、ルビをクリックして自由に修正</strong>してください。（試作品のため内蔵辞書は主要漢字のみです）');
+                }
+
+                renderRubies();
+            } catch (err) {
+                console.error(err);
+                showAlert('PDFの読み込み中にエラーが発生しました。別のPDFファイルをお試しください。');
+                pagesWrapper.innerHTML = '';
+            }
+        }
+
+        // --- 3. ルビオーバーレイの描画 ---
+        function renderRubies() {
+            // 既存のルビ要素を削除
+            document.querySelectorAll('.ruby-item').forEach(el => el.remove());
+
+            let totalActive = 0;
+            let visibleCount = 0;
+
+            state.rubies.forEach(item => {
+                if (item.deleted) return;
+                totalActive++;
+
+                // 学年フィルター判定
+                if (!state.showRubies || item.grade < state.targetGrade) return;
+                visibleCount++;
+
+                const container = document.getElementById(`page-${item.pageNum}`);
+                if (!container) return;
+
+                const el = document.createElement('div');
+                el.className = 'ruby-item' + (item.edited ? ' edited' : '');
+                el.dataset.id = item.id;
+                el.textContent = item.reading;
+                el.title = `「${item.text}」（${item.grade <= 6 ? '小' + item.grade : '中学以上'}） / クリックで修正・ドラッグで移動`;
+                el.style.fontSize = `${state.fontSize}pt`;
+                el.style.left = `${item.x + item.offsetX}px`;
+                el.style.top = `${item.y + item.offsetY + state.globalOffsetY}px`;
+
+                // クリックで編集 vs ドラッグで移動
+                let moved = false;
+                el.addEventListener('mousedown', (e) => {
+                    e.stopPropagation();
+                    moved = false;
+                    state.dragging = {
+                        id: item.id,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        origOffsetX: item.offsetX,
+                        origOffsetY: item.offsetY
+                    };
+                    el.classList.add('dragging');
+
+                    const onMoveCheck = () => { moved = true; };
+                    document.addEventListener('mousemove', onMoveCheck, { once: true });
+                    document.addEventListener('mouseup', () => {
+                        document.removeEventListener('mousemove', onMoveCheck);
+                    }, { once: true });
+                });
+
+                el.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (!moved) {
+                        openEditPopover(item, el);
+                    }
+                });
+
+                container.appendChild(el);
+            });
+
+            totalCountEl.textContent = totalActive;
+            visibleCountEl.textContent = visibleCount;
+        }
+
+        // --- 4. ルビ編集ポップオーバー ---
+        function openEditPopover(item, el) {
+            state.editingId = item.id;
+            editTargetKanji.textContent = item.text;
+            editRubyInput.value = item.reading === '？' ? '' : item.reading;
+
+            const rect = el.getBoundingClientRect();
+            const popoverWidth = 256;
+            let left = rect.left + (rect.width / 2) - (popoverWidth / 2);
+            let top = rect.bottom + 8;
+
+            // 画面端からはみ出さないように調整
+            if (left < 10) left = 10;
+            if (left + popoverWidth > window.innerWidth - 10) left = window.innerWidth - popoverWidth - 10;
+            if (top + 140 > window.innerHeight) top = rect.top - 135;
+
+            editPopover.style.left = `${left}px`;
+            editPopover.style.top = `${top}px`;
+            editPopover.classList.remove('hidden');
+            editRubyInput.focus();
+            editRubyInput.select();
+        }
+
+        function closeEditPopover() {
+            editPopover.classList.add('hidden');
+            state.editingId = null;
+        }
+
+        function saveRubyEdit() {
+            if (!state.editingId) return;
+            const item = state.rubies.find(r => r.id === state.editingId);
+            if (item) {
+                const newReading = editRubyInput.value.trim();
+                if (newReading === '') {
+                    item.deleted = true;
+                } else {
+                    item.reading = newReading;
+                    item.edited = true;
+                }
+            }
+            closeEditPopover();
+            renderRubies();
+        }
+
+        function deleteRuby() {
+            if (!state.editingId) return;
+            const item = state.rubies.find(r => r.id === state.editingId);
+            if (item) {
+                item.deleted = true;
+            }
+            closeEditPopover();
+            renderRubies();
+        }
+    </script>
+</body>
+</html>
